@@ -2428,8 +2428,7 @@ function eyeZap(ex, ey){
   const c = pick(pool);
   G.chargedCells[idx(c[0], c[1])] = 1;
   G.bolts.push({x0:ex, y0:ey, x1:c[0], y1:c[1], t:0, seed: ri(1000)});
-  const [cx, cy] = cellCenter(c[0], c[1]); burst(cx, cy, '#ffe246', 10, 70);
-  SFX.zap();
+  SFX.zap();   // impact is the hand-drawn spiky flash burst drawn by drawDoodleBolt
 }
 function crossCharged(x, y){
   if (!isChargedCell(x, y) || tileAt(x,y) === T.Stone) return;
@@ -2439,26 +2438,109 @@ function crossCharged(x, y){
   SFX.zap();
 }
 function drawDoodleBolt(b, cell){
-  // v9.51 Unity style: borderless hand-doodled lightning, bright warm electric yellow marker strokes, double-drawn wobble, amber shading streaks
+  // v9.51 thin hand-drawn lightning: sharp kinks, messy double-drawn sketch lines, no outline, warm yellow + darker amber streaks,
+  // variable width tapering to needle ends and forks, thin floating mini bolts, small spiky flash burst at the target,
+  // redrawn fresh every ~0.06s (fast 2D FX flicker).
   const x0 = (b.x0 + 0.5) * cell, y0 = (b.y0 + 0.5) * cell, x1 = (b.x1 + 0.5) * cell, y1 = (b.y1 + 0.5) * cell;
-  const len = Math.hypot(x1 - x0, y1 - y0) || 1, nx = -(y1 - y0) / len, ny = (x1 - x0) / len;
-  const flick = Math.floor(b.t * 20);
-  let s = (b.seed * 7919 + flick * 104729) % 233280;
+  const len = Math.hypot(x1 - x0, y1 - y0) || 1, dx = (x1 - x0) / len, dy = (y1 - y0) / len, nx = -dy, ny = dx;
+  const flick = Math.floor(b.t / 0.06);
+  let s = (b.seed * 7919 + flick * 104729 + 17) % 233280;
   const rnds = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
-  const segs = Math.max(4, Math.min(16, Math.round(len / (cell * 0.75))));
-  const amp = Math.min(cell * 0.5, len * 0.09);
-  const pts = [[x0, y0]];
-  for (let i = 1; i < segs; i++){ const k = i / segs; const kink = (i % 2 === 0 ? 1 : -1) * (0.45 + 0.55 * rnds()) * amp; pts.push([x0 + (x1-x0)*k + nx*kink, y0 + (y1-y0)*k + ny*kink]); }
-  pts.push([x1, y1]);
-  const path = (ox, oy) => { ctx.beginPath(); ctx.moveTo(pts[0][0] + ox, pts[0][1] + oy); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0] + ox, pts[i][1] + oy); };
-  ctx.save(); ctx.globalAlpha = Math.min(1, (0.34 - b.t) / 0.1 + 0.3); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-  path(0, 0); ctx.strokeStyle = '#ffd933'; ctx.lineWidth = cell * 0.17; ctx.stroke();
-  path(nx * cell * 0.05 + cell*0.02, ny * cell * 0.05); ctx.strokeStyle = '#ffd933'; ctx.lineWidth = cell * 0.08; ctx.stroke();
-  path(nx * cell * 0.05, ny * cell * 0.05); ctx.strokeStyle = '#db8f14'; ctx.lineWidth = cell * 0.045; ctx.stroke();
-  path(-nx * cell * 0.03, -ny * cell * 0.03); ctx.strokeStyle = '#fff085'; ctx.lineWidth = cell * 0.04; ctx.stroke();
-  // little floating mini bolts near the target
-  ctx.fillStyle = '#ffd933';
-  for (let k = 0; k < 2; k++){ const a = rnds() * Math.PI * 2, rr = cell * (0.45 + rnds() * 0.3); const mx = x1 + Math.cos(a) * rr, my = y1 + Math.sin(a) * rr; ctx.beginPath(); ctx.moveTo(mx + cell*0.05, my - cell*0.14); ctx.lineTo(mx - cell*0.06, my + cell*0.01); ctx.lineTo(mx + cell*0.01, my + cell*0.01); ctx.lineTo(mx - cell*0.05, my + cell*0.14); ctx.lineTo(mx + cell*0.07, my - cell*0.02); ctx.lineTo(mx, my - cell*0.02); ctx.closePath(); ctx.fill(); }
+  const H = () => rnds() * 2 - 1;
+  const YEL = '#ffd933', AMB = '#db8f14';
+  const U = cell / 16;   // Unity world units -> pixels (one cell = 16 units)
+  function sharpPath(ax, ay, bx, by, segs, amp){
+    const L = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / L, uy = (by - ay) / L, px = -uy, py = ux;
+    const raw = [[ax, ay]];
+    for (let i = 1; i < segs; i++){
+      let t = i / segs + H() * 0.035; t = Math.max(0.05, Math.min(0.95, t));
+      const kink = (i % 2 === 0 ? 1 : -1) * (0.55 + 0.45 * Math.abs(H())) * amp;
+      raw.push([ax + (bx - ax) * t + px * kink, ay + (by - ay) * t + py * kink]);
+    }
+    raw.push([bx, by]);
+    const out = [raw[0]];
+    for (let i = 1; i < raw.length - 1; i++){
+      const p = raw[i]; out.push(p);
+      if (H() > 0.25){ const vx = p[0] - raw[i-1][0], vy = p[1] - raw[i-1][1], l = Math.hypot(vx, vy); const o = (1.2 + 1.6 * Math.abs(H())) * U; if (l > 0.01) out.push([p[0] + vx / l * o, p[1] + vy / l * o]); }
+    }
+    out.push(raw[raw.length - 1]);
+    return out;
+  }
+  const profile = (t, mid, endW) => { const k = Math.pow(Math.sin(Math.max(0, Math.min(1, t)) * Math.PI), 0.55); return endW + (mid - endW) * k; };
+  function taper(ax, ay, bx, by, wa, wb, col){
+    const l = Math.hypot(bx - ax, by - ay); if (l < 0.001) return;
+    const px = -(by - ay) / l, py = (bx - ax) / l;
+    ctx.fillStyle = col; ctx.beginPath();
+    ctx.moveTo(ax - px * wa, ay - py * wa); ctx.lineTo(ax + px * wa, ay + py * wa);
+    ctx.lineTo(bx + px * wb, by + py * wb); ctx.lineTo(bx - px * wb, by - py * wb);
+    ctx.closePath(); ctx.fill();
+  }
+  function stroke(pts, midW, endW, col, jitter){
+    const m = pts.length - 1;
+    for (let i = 0; i < m; i++){
+      const w0 = Math.max(0.08 * U, profile(i / m, midW, endW) * (1 + jitter * H()));
+      const w1 = Math.max(0.08 * U, profile((i + 1) / m, midW, endW) * (1 + jitter * H()));
+      taper(pts[i][0], pts[i][1], pts[i+1][0], pts[i+1][1], w0, w1, col);
+    }
+  }
+  function spikyBurst(cx, cy, radius){
+    const spikes = 7 + Math.floor(Math.abs(H()) * 3), rot = H() * 3.14;
+    for (let i = 0; i < spikes; i++){
+      const ang = rot + i * Math.PI * 2 / spikes + H() * 0.25;
+      const vx = Math.cos(ang), vy = Math.sin(ang), qx = -vy, qy = vx;
+      const L = radius * (0.65 + 0.55 * Math.abs(H())), bw = radius * 0.085, k = H() * radius * 0.12;
+      const mx = cx + vx * L * 0.5 + qx * k, my = cy + vy * L * 0.5 + qy * k;
+      taper(cx + vx * radius * 0.12, cy + vy * radius * 0.12, mx, my, bw, bw * 0.6, YEL);
+      taper(mx, my, cx + vx * L, cy + vy * L, bw * 0.6, 0.05 * U, YEL);
+      if (i % 2 === 0) taper(cx + vx * radius * 0.2 + qx * bw * 0.5, cy + vy * radius * 0.2 + qy * bw * 0.5, mx + qx * bw * 0.3, my + qy * bw * 0.3, bw * 0.3, 0.1 * U, AMB);
+    }
+    ctx.fillStyle = YEL; ctx.beginPath(); ctx.arc(cx, cy, radius * 0.09, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.save(); ctx.globalAlpha = Math.min(1, (0.34 - b.t) / 0.1 + 0.3);
+  const segs = Math.max(4, Math.min(14, Math.round(len / (11 * U))));
+  const amp = Math.min(7.5 * U, len * 0.085);
+  const pts = sharpPath(x0, y0, x1, y1, segs, amp);
+  // main thin stroke + messy double-drawn sketch stroke
+  stroke(pts, 0.95 * U, 0.08 * U, YEL, 0.18);
+  const pts2 = pts.map(p => [p[0] + nx * (0.75 + 0.6 * H()) * U + dx * 0.7 * H() * U, p[1] + ny * (0.75 + 0.6 * H()) * U + dy * 0.7 * H() * U]);
+  pts2[0] = [x0 - dx * 1.8 * U, y0 - dy * 1.8 * U];
+  pts2[pts2.length - 1] = [x1 + dx * 1.2 * U, y1 + dy * 1.2 * U];
+  stroke(pts2, 0.42 * U, 0.06 * U, YEL, 0.3);
+  // darker amber shading streaks tucked beside the bends
+  const m = pts.length - 1;
+  for (let i = 1; i < m - 1; i++){
+    if (H() < -0.1) continue;
+    const sx = pts[i+1][0] - pts[i][0], sy = pts[i+1][1] - pts[i][1], sl = Math.hypot(sx, sy); if (sl < 0.01) continue;
+    const qx = -sy / sl, qy = sx / sl, off = profile(i / m, 0.95 * U, 0.08 * U) + 0.3 * U;
+    const ex = pts[i][0] + sx * 0.75, ey = pts[i][1] + sy * 0.75;
+    taper(pts[i][0] + qx * off, pts[i][1] + qy * off, ex + qx * off, ey + qy * off, 0.32 * U, 0.18 * U, AMB);
+  }
+  // forked offshoots tapering to sharp needles
+  for (let f = 0; f < 2; f++){
+    const i = 1 + Math.floor(Math.abs(H()) * (m - 2)); if (i >= m) continue;
+    const p0 = pts[i], side = H() >= 0 ? 1 : -1, fl = (7 + 4 * Math.abs(H())) * U;
+    const pmx = p0[0] + nx * side * fl * 0.5 + dx * fl * 0.3, pmy = p0[1] + ny * side * fl * 0.5 + dy * fl * 0.3;
+    const p1x = pmx + nx * side * fl * 0.25 + dx * fl * 0.45 - nx * side * U, p1y = pmy + ny * side * fl * 0.25 + dy * fl * 0.45 - ny * side * U;
+    const vx = p1x - pmx, vy = p1y - pmy, vl = Math.hypot(vx, vy) || 1;
+    taper(p0[0], p0[1], pmx, pmy, 0.5 * U, 0.3 * U, YEL);
+    taper(pmx, pmy, p1x, p1y, 0.3 * U, 0.15 * U, YEL);
+    taper(p1x, p1y, p1x + vx / vl * fl * 0.25, p1y + vy / vl * fl * 0.25, 0.15 * U, 0.03 * U, YEL);
+  }
+  // little thin floating mini bolts around the beam and target
+  for (let mm = 0; mm < 5; mm++){
+    let t = 0.12 + 0.8 * Math.abs(H());
+    if (mm >= 3) t = 0.85 + 0.13 * Math.abs(H());
+    const side = mm % 2 === 0 ? 1 : -1, dist = (8 + 7 * Math.abs(H())) * U;
+    const cx = x0 + (x1 - x0) * t + nx * side * dist, cy = y0 + (y1 - y0) * t + ny * side * dist;
+    const ang = Math.atan2(dy, dx) + H() * 1.2 + side * 0.5, mdx = Math.cos(ang), mdy = Math.sin(ang);
+    const ml = (5 + 4 * Math.abs(H())) * U;
+    const mp = sharpPath(cx - mdx * ml * 0.5, cy - mdy * ml * 0.5, cx + mdx * ml * 0.5, cy + mdy * ml * 0.5, 3, ml * 0.25);
+    stroke(mp, 0.42 * U, 0.05 * U, YEL, 0.2);
+    const q2 = mp[Math.min(2, mp.length - 1)];
+    taper(mp[1][0] + mdy * 0.5 * U, mp[1][1] - mdx * 0.5 * U, q2[0] + mdy * 0.5 * U, q2[1] - mdx * 0.5 * U, 0.2 * U, 0.1 * U, AMB);
+  }
+  // small spiky hand-drawn flash burst on the target tile
+  spikyBurst(x1, y1, 9.0 * U);
   ctx.restore();
 }
 
