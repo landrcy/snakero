@@ -136,6 +136,26 @@ button.small{font-size:13px;padding:4px 8px;border-radius:9px}
 .rsopt{font-size:11px;padding:4px 7px}
 .rsopt.locked{opacity:.55;background:#2b393f}
 .rsinfo{font-size:11px;color:#bfe9c9;margin-top:2px}
+
+/* Unity parity: Snack Select, Packs, Vouchers, Time Jar, Settings scroll */
+#ovPause{align-items:flex-start;padding-top:calc(env(safe-area-inset-top) + 60px);padding-bottom:16px}
+#ovPause .panel{max-height:calc(100vh - 80px);overflow-y:auto;-webkit-overflow-scrolling:touch}
+#ovBlindSelect{padding-top:calc(env(safe-area-inset-top) + 104px)}
+#ovPack{padding-top:calc(env(safe-area-inset-top) + 104px)}
+.blindgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:10px 0}
+@media (max-width:620px){.blindgrid{grid-template-columns:1fr}}
+.blindcard{background:#222e33;border:3px solid #161b22;border-radius:14px;padding:10px;display:flex;flex-direction:column;align-items:center;gap:6px;opacity:.62}
+.blindcard.active{opacity:1;border-color:#f5b53f;box-shadow:0 0 0 2px rgba(245,181,63,.35)}
+.blindcard.done{opacity:.42}
+.blindcard .btag{font-size:11px;font-weight:bold;padding:2px 8px;border-radius:999px;background:#1d272c;border:1.5px solid #161b22}
+.blindcard .btgt{font-size:15px;font-weight:bold;color:#f5f1e6}
+.blindcard .brew{font-size:13px;color:#f5b53f;font-weight:bold}
+.blindcard .bdesc{font-size:11px;color:#cfd8dc;line-height:1.25}
+.tagbox{margin-top:4px;padding:6px;border-radius:10px;background:#1b252a;border:1.5px dashed #56707a;width:100%;font-size:11px}
+.halfoff{background:#2ba6a0;color:#fff;font-weight:bold;font-size:12px;padding:3px 10px;border-radius:999px;display:inline-block;margin:4px 0}
+.card.voucher{border-color:#f5b53f;background:#2f3a2e}
+.card.pack{border-color:#9b5fd8;background:#2e2b42}
+#timeTxt.flash{transform:scale(1.22);color:#7cf29c !important;transition:transform .15s}
 </style></head><body>
 
 <div id="app">
@@ -180,6 +200,8 @@ button.small{font-size:13px;padding:4px 8px;border-radius:9px}
   <div id="breedInfo"></div>
   <div class="row"><button id="selectBackBtn">Back</button><button class="primary" id="startRunBtn">Start Run</button></div>
 </div></div>
+<div class="overlay" id="ovBlindSelect"><div class="panel" id="blindSelectPanel" style="max-width:860px"></div></div>
+<div class="overlay" id="ovPack"><div class="panel" id="packPanel" style="max-width:680px"></div></div>
 <div class="overlay" id="ovIntro"><div class="panel" id="introPanel"></div></div>
 <div class="overlay" id="ovCash"><div class="panel" id="cashPanel"></div></div>
 <div class="overlay" id="ovShop"><div class="panel" id="shopPanel" style="max-width:900px"></div></div>
@@ -422,14 +444,17 @@ function newRun(breedIdx){
   run = {
     breed: breedIdx, day: 1, blind: 0, money: b.money, scales: [], hand: [], tiles: new Array(BW*BH).fill(0),
     boneFeeds: {}, boss: null, usedBosses: [], snacksBeaten: 0, endless: false, speedSnacks: 0,
-    shop: null, seedState: null, screen: 'snackintro', stats: {apples:0}
+    vouchers: [], extraSlots: 0, extraSnakes: 0, rerollDiscount: 0, timeBonus: 0, extraApples: 0, extraCards: 0,
+    nextBlindExtraSnakes: 0, shopHalfOff: false, skipped: [false,false,false], tags: [],
+    shop: null, seedState: null, screen: 'blindselect', stats: {apples:0}
   };
   rng = mulberry((Math.random()*4294967296) >>> 0);
   applyRunSettingsToNewRun(b);
   if (b.common){ const commons = SCALES.filter(s => s[2] === 'Common'); run.scales.push({id: pick(commons)[0]}); }
   for (let i = 0; i < b.place + (rsMode() === 3 ? 2 : 0) && run.hand.length < cardSlots(); i++) run.hand.push(randomTileCard());
   pickBossForDay();
-  startSnackIntro();
+  rollTags();
+  startSnackSelect();
 }
 function breed(){ return BREEDS[run.breed]; }
 function pickBossForDay(){
@@ -461,7 +486,7 @@ function activeScales(){
 function countScale(id){ return activeScales().filter(s => s.id === id).length; }
 function hasScale(id){ return countScale(id) > 0; }
 function highRoller(){ return hasScale('HighRollerJoker'); }
-function priceOf(p){ p = highRoller() ? p * 2 : p; const m = run ? rsShopMul() : 1; return m > 1 ? Math.ceil(p * m) : p; }
+function priceOf(p){ p = highRoller() ? p * 2 : p; const m = run ? rsShopMul() : 1; if (m > 1) p = Math.ceil(p * m); if (run && run.shop && run.shop.halfOff) p = Math.max(1, Math.floor(p / 2)); return p; }
 
 // ---------- board helpers ----------
 function playRect(){
@@ -507,13 +532,14 @@ function setupSnack(){
     temp: new Array(BW*BH).fill(0), blocked: new Array(BW*BH).fill(false),
     squeeze: twist('Squeeze'),
     score: 0, target: Math.ceil(targetFor(run.day, run.blind) * rsTargetMul()),
-    snakesLeft: snakesPerSnack() - (twist('Hush') ? 1 : 0), snakesTotal: snakesPerSnack() - (twist('Hush') ? 1 : 0),
+    snakesLeft: snakesPerSnack() + (run.extraSnakes||0) + (run.nextBlindExtraSnakes||0) - (twist('Hush') ? 1 : 0),
+    snakesTotal: snakesPerSnack() + (run.extraSnakes||0) + (run.nextBlindExtraSnakes||0) - (twist('Hush') ? 1 : 0),
     time: 0, maxTime: 0, drainClock: 0, tickT: 0, tickInterval: 0.135, state: 'ready',
     eats: 0, snackEats: 0, bossEats: 0, firstEat: true, pickerEarned: 0, highRollerEarned: 0, soapEarned: 0, foragerEarned: 0,
     bushel: 0, springBonus: 0, trail: 0, garden: 0, turns: 0, molten: 0, kindlingStreak: 0, zap: 0, honeycombSlow: 0, chili: 0, tailwind: 0,
     shield: 0, shedTimer: 0, shedCells: [], shedUsed: false, ouroUsed: false, nineUsed: false, jackpot: 0, diceFace: 0,
     goldCross: {}, bloomCross: {}, emberSpent: {}, bubbleCd: {}, mushCd: {}, prismCd: {}, honeycombCd: {},
-    comboChefLast: null, queenEats: 0, vaultEats: 0, shedEats: 0, fairyEats: 0, prismEats: 0, vampireEats: 0, speedBurst: 0,
+    comboChefLast: null, queenEats: 0, vaultEats: 0, shedEats: 0, fairyEats: 0, prismEats: 0, vampireEats: 0, speedBurst: 0, fireBuff: 0, fireTrailT: 0, sliding: false, headAng: 0, turnSquash: 10, timeFlash: 0,
     blindBonusTime: 0, blindExtraApples: 0, bumperTimes: [], lastBumper: -99, particles: [], pops: [], beams: [], shake: 0,
     crystals: {}, charged: {}, honey: {}, golden: {}, bonemealFx: [], hiveT: 0, wanderT: 0, infectionCount: 0, tailwindSteps: 0,
     waterNow: false, startLen: 3 + b.len + (rsApples() === 2 ? 1 : 0), crashed: false, dying: 0, speedDemonMul: 1, feastPending: 0,
@@ -542,6 +568,14 @@ function setupSnack(){
     else if (face <= 4){ for (let k = 0; k < 2; k++){ const cells = []; for (let y = p.y0; y <= p.y1; y++) for (let x = p.x0; x <= p.x1; x++) if (tileAt(x,y) === T.None && x > p.x0 + 5) cells.push([x,y]); if (cells.length){ const c = pick(cells); G.temp[idx(c[0],c[1])] = rnd() < 0.5 ? T.Honeycomb : T.Bumper; } } }
     else G.jackpot = 3;
   }
+  run.nextBlindExtraSnakes = 0;
+  // v8.9 tile vouchers: Petri Dish (2 Infection) & Playground (2 Spring) at Snack start
+  if (run.vouchers && run.vouchers.includes('PetriDishVoucher') && !nulled()){
+    for (let k = 0; k < 2; k++){ const cs = []; for (let y = p.y0; y <= p.y1; y++) for (let x = p.x0; x <= p.x1; x++) if (tileAt(x,y) === T.None) cs.push([x,y]); if (cs.length){ const c = pick(cs); G.temp[idx(c[0],c[1])] = T.Infection; } }
+  }
+  if (run.vouchers && run.vouchers.includes('PlaygroundVoucher') && !nulled()){
+    for (let k = 0; k < 2; k++){ const cs = []; for (let y = p.y0; y <= p.y1; y++) for (let x = p.x0; x <= p.x1; x++) if (tileAt(x,y) === T.None) cs.push([x,y]); if (cs.length){ const c = pick(cs); G.temp[idx(c[0],c[1])] = T.Spring; } }
+  }
   resetSnake();
 }
 function resetSnake(){
@@ -551,7 +585,8 @@ function resetSnake(){
   G.snake = []; for (let i = 0; i < len; i++) G.snake.push([hx - i, hy]);
   G.prev = G.snake.map(c => c.slice());
   G.dir = [1,0]; G.queue = []; G.grewLast = false; G.tickT = 0;
-  G.maxTime = (15 + breed().time + G.blindBonusTime + 3 * countScale('ClockworkJoker') - (twist('Rush') ? 5 : 0)) * rsTimeMul();
+  G.maxTime = ((15 + breed().time + (run.timeBonus||0) + G.blindBonusTime) * rsTimeMul()) - (twist('Rush') ? 5 : 0) + 3 * countScale('ClockworkJoker');
+  G.sliding = false; G.fireBuff = 0; G.headAng = 0; G.turnSquash = 10;
   G.time = G.maxTime; G.drainClock = 0;
   G.firstEat = true; G.eats = 0; G.pickerEarned = 0; G.highRollerEarned = 0; G.soapEarned = 0; G.foragerEarned = 0;
   G.trail = 0; G.garden = 0; G.turns = 0; G.ouroUsed = false; G.shield = 0; G.molten = 0; G.state = 'ready'; G.dying = 0;
@@ -570,7 +605,7 @@ function beginPlay(){
 // ---------- fruits ----------
 function targetFruitCount(){
   if (twist('Drought')) return 1;
-  let n = 1 + G.blindExtraApples + countScale('AppleBasketJoker') + 2 * countScale('OrchardJoker');
+  let n = 1 + (run.extraApples||0) + G.blindExtraApples + countScale('AppleBasketJoker') + 2 * countScale('OrchardJoker');
   return Math.max(Math.max(1, n), rsBoardApples());
 }
 function cellFreeForFruit(x, y, allowWater){
@@ -648,6 +683,13 @@ function queueDir(name){
 }
 
 // ---------- movement ----------
+function fireSpeed(){
+  if (!G || G.fireBuff <= 0) return 1;
+  const k = Math.min(1, G.fireBuff);
+  return 1 + k * k * (3 - 2 * k);   // Unity smoothstep 2.0x -> 1.0x ease-out
+}
+function chiliSpeed(){ return (G && G.chili > 0) ? 1.22 : 1; }
+function peekDir(){ return (G && !G.sliding && G.queue.length) ? G.queue[0] : (G ? G.dir : [1,0]); }
 function tickInterval(){
   let t = 0.135 / breed().speed / rsSpeedMul();
   if (hasScale('SlowpokeJoker')) t *= 1.25;
@@ -660,13 +702,14 @@ function tickInterval(){
     else if (ht === T.Mud) t /= 0.65;
     else if (ht === T.Honey) t /= 0.85;
     else if (ht === T.Water) t /= 1.30;
-    else if (ht === T.Conveyor){ if (G.dir[0] > 0) t *= 0.60; else if (G.dir[0] < 0) t /= 0.60; }
+    else if (ht === T.Conveyor){ const cd = peekDir(); if (cd[0] > 0) t *= 0.60; else if (cd[0] < 0) t /= 0.60; }
   }
   if (G.zap > 0) t /= 1.35;
-  if (G.chili > 0) t /= 1.3;
+  t = Math.max(0.05, t);
+  t /= (fireSpeed() * chiliSpeed());
   if (G.honeycombSlow > 0) t /= 0.8;
-  if (G.speedBurst > 0) t /= 1.25;
-  return Math.max(0.05, t);
+  if (G.sliding) t *= 0.55;
+  return Math.max(0.02, t);
 }
 function popText(x, y, text, color){ G.pops.push({x, y, text, color: color || '#f5f1e6', t: 0, life: 0.9}); }
 function burst(x, y, color, n, speed){
@@ -675,11 +718,11 @@ function burst(x, y, color, n, speed){
 function cellCenter(x, y){ return [(x + 0.5) * G.cell, (y + 0.5) * G.cell]; }
 
 function step(){
-  // consume input
-  if (G.queue.length){
+  // consume input (locked while sliding on Ice, matching Unity)
+  if (!G.sliding && G.queue.length){
     const d = G.queue.shift();
     if (!(d[0] === -G.dir[0] && d[1] === -G.dir[1])){
-      if (d[0] !== G.dir[0] || d[1] !== G.dir[1]) onTurn();
+      if (d[0] !== G.dir[0] || d[1] !== G.dir[1]){ onTurn(); G.turnSquash = 0; }
       G.dir = d;
     }
   }
@@ -861,13 +904,12 @@ function onEnterCell(x, y, wrapped){
   const f = fruitAt(x, y);
   if (f) eatFruit(f, x, y);
   // infection spread
-  // ice slide
-  if (!nulled() && t === T.Ice && !sliding && tileAt(x,y) !== T.Mud){
-    if (G.molten > 0){ run.money += 1; popText(x, y, '+$1', '#f5b53f'); }
-    else {
-      const sx = x + G.dir[0], sy = y + G.dir[1];
-      if (inPlay(sx, sy) || wraps()){ sliding = true; const r = tryEnter(sx, sy, true); sliding = false; if (r === 'dead') return; }
-    }
+  // ice slide (Unity smooth cell-by-cell skid instead of instant teleport)
+  if (!nulled() && t === T.Ice){
+    if (G.molten > 0){ run.money += 1; popText(x, y, '+$1', '#f5b53f'); G.sliding = false; }
+    else { G.sliding = true; }
+  } else {
+    G.sliding = false;
   }
 }
 let sliding = false;
@@ -882,7 +924,7 @@ function crossTile(x, y, t){
   }
   switch (t){
     case T.Ember:
-      if (!G.emberSpent[i]){ G.emberSpent[i] = 3; G.time += 1; G.speedBurst = 1.2; popText(x, y, '+1.0s', '#f5b53f'); burst(cx, cy, '#f0812c', 8); }
+      if (!G.emberSpent[i]){ G.emberSpent[i] = 3; G.time += 1; G.fireBuff = 1.0; popText(x, y, '+1.0s', '#f5b53f'); burst(cx, cy, '#f0812c', 8); }
       break;
     case T.Gold:
       G.goldCross[i] = (G.goldCross[i] || 0) + 1;
@@ -1008,8 +1050,7 @@ function appleTimeBonus(dist){
   const maxd = wraps() ? (p.x1-p.x0+1)/2 + (p.y1-p.y0+1)/2 : (p.x1-p.x0) + (p.y1-p.y0);
   const near = 2, far = Math.max(near + 1, maxd * 0.75);
   const k = Math.max(0, Math.min(1, (dist - near) / (far - near)));
-  const s = k*k*(3-2*k);
-  return 0.5 + (3 - 0.5) * s;
+  return 0.5 + (3 - 0.5) * k;
 }
 function eatFruit(f, x, y){
   G.fruits.splice(G.fruits.indexOf(f), 1);
@@ -1121,8 +1162,8 @@ function eatFruit(f, x, y){
   if (G.jackpot > 0){ value *= 2; money += 2; G.jackpot--; }
   if (breed().every && run.stats.apples % breed().every === 0) value += 1;
   G.firstEat = false;
-  // time from distance
-  if (!isShroom) G.time += appleTimeBonus(f.dist || 0);
+  // time from distance (Unity: 0.7x under The Rush)
+  if (!isShroom){ let tb = appleTimeBonus(f.dist || 0); if (twist('Rush')) tb *= 0.7; G.time += tb; G.timeFlash = 0.45; }
   G.drainClock = 0;
   if (value > 1 || mult > 1) pops.unshift(['+' + value, '#ffffff']);
   else pops.unshift(['+1', '#ffffff']);
@@ -1237,7 +1278,9 @@ function updateGame(dt){
   const drain = (0.5 + (3 - 0.5) * sm) * rsDrainMul();
   G.drainClock += dt;
   G.time -= dt * drain;
-  for (const k of ['zap','chili','honeycombSlow','speedBurst','shield','shedTimer']) if (G[k] > 0) G[k] -= dt;
+  for (const k of ['zap','chili','honeycombSlow','speedBurst','fireBuff','shield','shedTimer','timeFlash']) if (G[k] > 0) G[k] = Math.max(0, G[k] - dt);
+  if (G.turnSquash != null && G.turnSquash < 1) G.turnSquash += dt;
+  if (G.fireBuff > 0 && G.snake.length){ G.fireTrailT = (G.fireTrailT || 0) - dt; if (G.fireTrailT <= 0){ G.fireTrailT = 0.06; const [fx,fy] = cellCenter(G.snake[0][0], G.snake[0][1]); G.particles.push({x: fx + (rnd()-0.5)*G.cell*0.3, y: fy + (rnd()-0.5)*G.cell*0.3, vx: (rnd()-0.5)*15, vy: -35 - rnd()*25, t: 0, life: 0.35, color: rnd()<0.5?'#f0812c':'#ffe066', r: 2.2}); } }
   if (G.molten > 0){ G.moltenT = (G.moltenT || 0) + dt; }
   for (const k in G.emberSpent){ if (G.emberSpent[k] > 0){ G.emberSpent[k] -= dt; if (G.emberSpent[k] <= 0) delete G.emberSpent[k]; } }
   if (G.time <= 0){ G.time = 0; G.state = 'dying'; G.dying = 0.8; SFX.crash(); const h = G.snake[0]; popText(h[0], h[1], 'TIME UP!', '#ea4e43'); return; }
@@ -1313,7 +1356,7 @@ function stormStrike(){
 function updateBosses(dt){
   if (!isBoss()) return;
   const h = G.snake[0];
-  if (twist('Wanderer')){ G.wanderT += dt; if (G.wanderT > 3){ G.wanderT = 0; G.fruits.forEach(f => { if (rnd() < 0.7) moveFruitToFree(f); }); } }
+  if (twist('Wanderer')){ G.wanderT += dt; if (G.wanderT > 1.4){ G.wanderT = 0; G.fruits.forEach(f => { if (rnd() < 0.7) moveFruitToFree(f); }); } }
   if (twist('Swarm')){
     for (const f of G.fruits){ const d = Math.abs(f.x - h[0]) + Math.abs(f.y - h[1]); if (d <= 2 && d > 0 && !f.scat){ f.scat = true; const dx = Math.sign(f.x - h[0]), dy = Math.sign(f.y - h[1]); const opts = [[dx,0],[0,dy]]; for (const [ox,oy] of opts){ if (!ox && !oy) continue; if (cellFreeForFruit(f.x+ox, f.y+oy, false)){ f.x += ox; f.y += oy; break; } } } else if (d > 3) f.scat = false; }
   }
@@ -1390,6 +1433,12 @@ function winSnack(){
   setTimeout(showCashOut, 350);
 }
 function advanceAfterCashOut(){
+  if (run.day === 8 && run.blind === 2 && !run.endless){
+    screen = 'victory';
+    saveGame('victory');
+    showVictory();
+    return;
+  }
   screen = 'shop';
   rollShop();
   saveGame('shop');
@@ -1400,10 +1449,11 @@ function nextSnackAfterShop(){
   run.blind++;
   if (run.blind > 2){
     run.blind = 0; run.day++;
+    run.skipped = [false, false, false];
     pickBossForDay();
-    if (run.day === 9 && !run.endless){ screen = 'victory'; saveGame('victory'); showVictory(); return; }
+    rollTags();
   }
-  startSnackIntro();
+  startSnackSelect();
 }
 
 // ---------- shop ----------
@@ -1427,23 +1477,118 @@ function randomScaleOffer(){
   const s = pick(pool);
   return {kind:'scale', id: s[0], price: s[3]};
 }
-function rollShop(){
+const VOUCHERS = [
+  {id:'BigBellyVoucher', name:'Big Belly', desc:'+1 Scale slot', price:10, apply: r => { r.extraSlots = (r.extraSlots||0) + 1; }},
+  {id:'ExtraSnakeVoucher', name:'Snake Pit', desc:'+1 Snake every snack', price:10, apply: r => { r.extraSnakes = (r.extraSnakes||0) + 1; }},
+  {id:'CouponBookVoucher', name:'Coupon Book', desc:'Rerolls cost $2 less', price:10, apply: r => { r.rerollDiscount = (r.rerollDiscount||0) + 2; }},
+  {id:'LongClockVoucher', name:'Long Clock', desc:'+3 seconds every Snake', price:10, apply: r => { r.timeBonus = (r.timeBonus||0) + 3; }},
+  {id:'AppleBasketVoucher', name:'Apple Basket', desc:'+1 apple on the board', price:10, apply: r => { r.extraApples = (r.extraApples||0) + 1; }},
+  {id:'DeepPocketsVoucher', name:'Deep Pockets', desc:'+1 consumable slot', price:10, apply: r => { r.extraCards = (r.extraCards||0) + 1; }},
+  {id:'PetriDishVoucher', name:'Petri Dish', desc:'Infect 2 random tiles at the start of each Snack', price:10, apply: r => {}},
+  {id:'PlaygroundVoucher', name:'Playground', desc:'Turn 2 random plain tiles into Spring tiles each Snack', price:10, apply: r => {}},
+  {id:'OrchardVoucher', name:'Orchard', desc:'Enchant 5 random tiles right now', price:10, apply: r => { enchantRandomTiles(5); }},
+];
+const TAGS = [
+  {id:'coin', name:'Coin Tag', desc:'Gain $10', color:'#f5b53f', apply: () => { run.money += 10; SFX.coin(); toast('Coin Tag: +$10!'); }},
+  {id:'scale', name:'Scale Tag', desc:'Free Common or Uncommon Scale', color:'#2f8feb', apply: () => {
+    if (run.scales.length >= scaleSlots()){ toast('Scale Tag: Scale tray full!'); return; }
+    const owned = new Set(run.scales.map(s => s.id));
+    let pool = SCALES.filter(s => !owned.has(s[0]) && (s[2] === 'Common' || s[2] === 'Uncommon'));
+    if (!pool.length) pool = SCALES;
+    const sc = pick(pool); run.scales.push({id: sc[0]}); SFX.buy(); toast('Scale Tag: got ' + sc[1] + '!');
+  }},
+  {id:'snake', name:'Snake Tag', desc:'+1 Snake in the next snack', color:'#ea4e43', apply: () => { run.nextBlindExtraSnakes = (run.nextBlindExtraSnakes||0) + 1; SFX.chime(); toast('Snake Tag: +1 Snake next snack!'); }},
+  {id:'coupon', name:'Coupon Tag', desc:'Next shop: everything is half price', color:'#2ba6a0', apply: () => { run.shopHalfOff = true; SFX.chime(); toast('Coupon Tag: next shop 50% off!'); }},
+  {id:'mason', name:'Mason Tag', desc:'Enchant 3 random tiles', color:'#f0812c', apply: () => { enchantRandomTiles(3); SFX.place(); toast('Mason Tag: enchanted 3 tiles!'); }},
+];
+function enchantRandomTiles(n){
+  const tiles = [1,2,3,4,5,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,27,28,29];
+  const p = playRect();
+  for (let k = 0; k < n; k++){
+    const cs = [];
+    for (let y = p.y0; y <= p.y1; y++) for (let x = p.x0; x <= p.x1; x++) if (run.tiles[idx(x,y)] === T.None) cs.push([x,y]);
+    if (!cs.length) break;
+    const c = pick(cs); setRunTile(c[0], c[1], pick(tiles));
+  }
+}
+function rollTags(){ run.tags = [pick(TAGS).id, pick(TAGS).id]; }
+function tagById(id){ return TAGS.find(t => t.id === id) || TAGS[0]; }
+function rollShopTop(){
   const scales = []; const ids = new Set();
-  const nS = rnd() < 0.5 ? 3 : 2;
-  for (let i = 0; i < nS; i++){ let o = randomScaleOffer(); let g = 0; while (ids.has(o.id) && g++ < 10) o = randomScaleOffer(); ids.add(o.id); scales.push(o); }
-  const tiles = []; const nT = rnd() < 0.5 ? 3 : 2;
-  for (let i = 0; i < nT; i++) tiles.push(randomTileCard());
-  const tarots = []; const keys = Object.keys(TAROTS); const nA = rnd() < 0.5 ? 2 : 1;
-  while (tarots.length < nA){ const k = pick(keys); if (!tarots.some(t => t.id === k)) tarots.push({kind:'tarot', id: k, price: TAROTS[k].price}); }
-  run.shop = {scales, tiles, tarots, reroll: 5, rerolls: 0};
+  for (let i = 0; i < 2; i++){ let o = randomScaleOffer(); let g = 0; while (ids.has(o.id) && g++ < 10) o = randomScaleOffer(); ids.add(o.id); scales.push(o); }
+  const tiles = [randomTileCard()];
+  return {scales, tiles};
+}
+function rollShop(){
+  const top = rollShopTop();
+  const packs = [
+    {kind:'pack', type:'Arcana', name:'Arcana Pack', desc:'Choose 1 of 3 Tarot cards to keep', price:4, spr:'card_pack1'},
+    {kind:'pack', type: rnd() < 0.6 ? 'Tile' : 'Arcana', name:'', desc:'', price:0, spr:''},
+  ];
+  if (packs[1].type === 'Tile'){ packs[1].name = 'Tile Pack'; packs[1].desc = 'Choose 1 of 3 Tile Cards to enchant your board'; packs[1].price = 5; packs[1].spr = 'card_pack2'; }
+  else { packs[1].name = 'Arcana Pack'; packs[1].desc = 'Choose 1 of 3 Tarot cards to keep'; packs[1].price = 4; packs[1].spr = 'card_pack1'; }
+  run.vouchers = run.vouchers || [];
+  const vpool = VOUCHERS.filter(v => !run.vouchers.includes(v.id));
+  const voucher = vpool.length ? Object.assign({kind:'voucher'}, pick(vpool)) : null;
+  const halfOff = !!run.shopHalfOff;
+  run.shopHalfOff = false;
+  run.shop = {scales: top.scales, tiles: top.tiles, packs, voucher, tarots: [], halfOff, reroll: Math.max(1, 5 - (run.rerollDiscount||0)), rerolls: 0, packChoices: null};
 }
 function rerollCost(){ const s = run.shop; return priceOf(s.reroll + s.rerolls); }
 function doReroll(){
   const c = rerollCost();
   if (run.money < c){ SFX.deny(); toast('Not enough money'); return; }
   run.money -= c; run.shop.rerolls++;
-  const keep = run.shop.rerolls; rollShop(); run.shop.rerolls = keep;
-  SFX.buy(); saveGame('shop'); showShop();
+  const top = rollShopTop();
+  run.shop.scales = top.scales;
+  run.shop.tiles = top.tiles;
+  SFX.buy(); saveGame('shop'); showShop(); updateHud();
+}
+function buyPack(i){
+  const o = run.shop.packs && run.shop.packs[i]; if (!o) return;
+  const c = priceOf(o.price);
+  if (run.money < c){ SFX.deny(); toast('Not enough money'); return; }
+  run.money -= c; run.shop.packs[i] = null;
+  const choices = [];
+  if (o.type === 'Arcana'){
+    const keys = Object.keys(TAROTS);
+    for (let k = 0; k < 3; k++){ const id = pick(keys); choices.push({kind:'tarot', id, price: 0}); }
+  } else {
+    for (let k = 0; k < 3; k++) choices.push(randomTileCard());
+  }
+  run.shop.packChoices = {type: o.type, choices};
+  SFX.buy(); saveGame('shop'); showPackModal(); updateHud();
+}
+function pickPackChoice(i){
+  const pc = run.shop && run.shop.packChoices; if (!pc) return;
+  const o = pc.choices[i]; if (!o) return;
+  if (o.kind === 'tarot'){
+    if (run.hand.length >= cardSlots()){ SFX.deny(); toast('No free card slot'); return; }
+    run.hand.push({kind:'tarot', id: o.id});
+    run.shop.packChoices = null;
+    SFX.buy(); saveGame('shop'); showShop(); updateHud();
+  } else {
+    run.shop.packChoices = null;
+    SFX.buy(); saveGame('shop');
+    startPlacement(o, 'shop');
+  }
+}
+function skipPack(){
+  if (run.shop) run.shop.packChoices = null;
+  saveGame('shop'); showShop();
+}
+function buyVoucher(){
+  const v = run.shop && run.shop.voucher; if (!v) return;
+  const c = priceOf(v.price);
+  if (run.money < c){ SFX.deny(); toast('Not enough money'); return; }
+  run.money -= c;
+  run.vouchers = run.vouchers || [];
+  run.vouchers.push(v.id);
+  const def = VOUCHERS.find(x => x.id === v.id);
+  if (def) def.apply(run);
+  run.shop.voucher = null;
+  SFX.buy(); toast('Voucher: ' + v.name + '!');
+  saveGame('shop'); showShop(); updateHud();
 }
 function buyScale(i){
   const o = run.shop.scales[i]; if (!o) return;
@@ -1557,6 +1702,7 @@ function continueGame(){
   run = d.run;
   run.boneFeeds = run.boneFeeds || {};
   if (d.screen === 'shop'){ screen = 'shop'; setupSnack(); G.state = 'idle'; showShop(); }
+  else if (d.screen === 'blindselect'){ startSnackSelect(); }
   else if (d.screen === 'cashout'){ screen = 'shop'; setupSnack(); G.state = 'idle'; if (!run.shop) rollShop(); showShop(); }
   else if (d.screen === 'victory'){ screen = 'victory'; setupSnack(); showVictory(); }
   else { startSnackIntro(); }
@@ -1826,7 +1972,7 @@ function drawSnake(cell){
 // ---------- UI ----------
 let toastT = 0;
 function toast(msg){ const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', 1600); }
-const OVERLAYS = ['ovTitle','ovSelect','ovIntro','ovCash','ovShop','ovPause','ovInspect','ovEnd'];
+const OVERLAYS = ['ovTitle','ovSelect','ovBlindSelect','ovPack','ovIntro','ovCash','ovShop','ovPause','ovInspect','ovEnd'];
 function hideAllOverlays(){ OVERLAYS.forEach(id => $(id).classList.remove('on')); }
 function showOverlay(id){ hideAllOverlays(); $(id).classList.add('on'); }
 function closeInspect(){ $('ovInspect').classList.remove('on'); }
@@ -1840,7 +1986,9 @@ function updateHud(){
   $('progTxt').textContent = '🍎 ' + score + ' / ' + target;
   $('progBar').style.width = Math.min(100, 100 * score / target) + '%';
   $('timeTxt').textContent = G ? Math.max(0, G.time).toFixed(1) : '15.0';
-  $('timeTxt').style.color = G && G.time < 4 ? '#ea4e43' : '#f5b53f';
+  const tr = (G && G.maxTime > 0) ? (G.time / G.maxTime) : 1;
+  $('timeTxt').style.color = G && G.time < 4 ? '#ea4e43' : (tr < 0.45 ? '#f5b53f' : '#7cf29c');
+  $('timeTxt').classList.toggle('flash', !!(G && G.timeFlash > 0));
   $('moneyTxt').textContent = '$' + run.money;
   $('livesTxt').textContent = G ? Math.max(0, G.snakesLeft) : breed().snakes;
   $('sfxBtn').textContent = settings.sfx ? '🔊' : '🔇';
@@ -1936,6 +2084,94 @@ function showSelect(){
   $('breedInfo').innerHTML = '<b>' + b.name + '</b><br>' + b.perks.join(' · ');
   showOverlay('ovSelect');
 }
+function startSnackSelect(){
+  screen = 'blindselect';
+  paused = false;
+  if (!run.skipped) run.skipped = [false, false, false];
+  if (!run.tags || run.tags.length < 2) rollTags();
+  showSnackSelect();
+  saveGame('blindselect');
+}
+function skipCurrentSnack(){
+  if (run.blind >= 2) return;
+  const tag = tagById(run.tags[run.blind]);
+  run.skipped[run.blind] = true;
+  tag.apply();
+  run.blind++;
+  saveGame('blindselect');
+  showSnackSelect();
+  updateHud();
+}
+function showSnackSelect(){
+  screen = 'blindselect';
+  const p = $('blindSelectPanel'); p.innerHTML = '';
+  const h = document.createElement('h2'); h.textContent = 'Day ' + run.day + (run.endless ? ' (Endless)' : ' / 8') + ' · Choose Snack'; p.appendChild(h);
+  const grid = document.createElement('div'); grid.className = 'blindgrid';
+  const boss = bossDef();
+  for (let b = 0; b < 3; b++){
+    const isCur = b === run.blind;
+    const isDone = b < run.blind;
+    const card = document.createElement('div');
+    card.className = 'blindcard' + (isCur ? ' active' : '') + (isDone ? ' done' : '');
+    const nm = b === 2 ? boss.name : snackName(b);
+    const badge = document.createElement('div'); badge.className = 'btag';
+    badge.textContent = isDone ? (run.skipped[b] ? 'SKIPPED' : 'CLEARED') : (isCur ? 'UP NEXT' : (b === 2 ? 'BOSS' : 'UPCOMING'));
+    if (b === 2) badge.style.color = '#ea4e43';
+    card.appendChild(badge);
+    if (b === 2){ const sp = mkSpr('boss_' + boss.id); sp.style.width = '64px'; sp.style.height = '64px'; card.appendChild(sp); }
+    const title = document.createElement('div'); title.style.cssText = 'font-weight:bold;font-size:16px'; title.textContent = nm; card.appendChild(title);
+    const tgt = Math.ceil(targetFor(run.day, b) * rsTargetMul());
+    const rew = (b === 0 ? 3 : b === 1 ? 4 : 5) + (b === 2 ? bossBonus(boss) : 0);
+    const tEl = document.createElement('div'); tEl.className = 'btgt'; tEl.textContent = '🍎 ' + tgt + ' apples'; card.appendChild(tEl);
+    const rEl = document.createElement('div'); rEl.className = 'brew'; rEl.textContent = 'Reward $' + rew; card.appendChild(rEl);
+    if (b === 2){ const ds = document.createElement('div'); ds.className = 'bdesc'; ds.textContent = boss.desc; card.appendChild(ds); }
+    if (isCur){
+      const playB = document.createElement('button'); playB.className = 'primary'; playB.id = 'playBlindBtn'; playB.textContent = 'Play ▶';
+      playB.style.width = '100%';
+      playB.addEventListener('click', () => { SFX.click(); startSnackIntro(); });
+      card.appendChild(playB);
+      if (b < 2){
+        const tag = tagById(run.tags[b]);
+        const tb = document.createElement('div'); tb.className = 'tagbox';
+        tb.innerHTML = '<b style="color:' + tag.color + '">' + tag.name + '</b><br>' + tag.desc;
+        const sk = document.createElement('button'); sk.className = 'small'; sk.id = 'skipBlindBtn'; sk.textContent = 'Skip for Tag';
+        sk.style.marginTop = '5px';
+        sk.addEventListener('click', () => { SFX.click(); skipCurrentSnack(); });
+        tb.appendChild(sk);
+        card.appendChild(tb);
+      }
+    }
+    grid.appendChild(card);
+  }
+  p.appendChild(grid);
+  showOverlay('ovBlindSelect');
+  updateHud();
+}
+function showPackModal(){
+  const pc = run.shop && run.shop.packChoices;
+  if (!pc){ showShop(); return; }
+  const p = $('packPanel'); p.innerHTML = '';
+  const h = document.createElement('h2'); h.textContent = (pc.type === 'Arcana' ? 'Arcana Pack' : 'Tile Pack') + ' — Choose 1 of 3'; p.appendChild(h);
+  const g = document.createElement('div'); g.className = 'shopgrid'; g.style.justifyContent = 'center';
+  pc.choices.forEach((o, i) => {
+    const d = document.createElement('div'); d.className = 'card' + (o.kind === 'tile' ? ' tile' : '');
+    let name, desc, spr;
+    if (o.kind === 'tarot'){ const t = TAROTS[o.id]; name = t.name; desc = t.text; spr = t.spr; }
+    else { name = TNAME[o.tile] + ' ' + SHAPE_NAMES[o.size]; desc = tileDesc(o.tile); spr = 'tcard_' + TKEY[o.tile]; }
+    d.appendChild(mkSpr(spr));
+    const n = document.createElement('div'); n.className = 'cn'; n.textContent = name; d.appendChild(n);
+    const ds = document.createElement('div'); ds.className = 'cd'; ds.textContent = desc; d.appendChild(ds);
+    const b = document.createElement('button'); b.className = 'primary'; b.id = 'pack_pick_' + i; b.textContent = o.kind === 'tarot' ? 'Take' : 'Place';
+    b.addEventListener('click', () => pickPackChoice(i));
+    d.appendChild(b);
+    g.appendChild(d);
+  });
+  p.appendChild(g);
+  const row = document.createElement('div'); row.className = 'row';
+  const sk = document.createElement('button'); sk.id = 'skipPackBtn'; sk.textContent = 'Skip Pack'; sk.addEventListener('click', skipPack);
+  row.appendChild(sk); p.appendChild(row);
+  showOverlay('ovPack');
+}
 function showSnackIntro(afterCrash){
   screen = 'snackintro';
   const p = $('introPanel'); p.innerHTML = '';
@@ -1959,7 +2195,7 @@ function showCashOut(){
   cashLines.forEach(l => { const d = document.createElement('div'); d.className = 'cashline'; d.innerHTML = '<span>' + l[0] + '</span><span>+$' + l[1] + '</span>'; p.appendChild(d); });
   const t = document.createElement('div'); t.className = 'casttotal'; t.innerHTML = '<span>Total</span><span>$' + run.money + '</span>'; p.appendChild(t);
   const row = document.createElement('div'); row.className = 'row';
-  const b = document.createElement('button'); b.className = 'gold'; b.id = 'cashNextBtn'; b.textContent = 'To Shop ▶'; b.addEventListener('click', advanceAfterCashOut); row.appendChild(b); p.appendChild(row);
+  const b = document.createElement('button'); b.className = 'gold'; b.id = 'cashNextBtn'; b.textContent = (run.day === 8 && run.blind === 2 && !run.endless) ? 'Victory ▶' : 'To Shop ▶'; b.addEventListener('click', advanceAfterCashOut); row.appendChild(b); p.appendChild(row);
   showOverlay('ovCash');
   updateHud();
 }
@@ -1980,24 +2216,56 @@ function shopCard(o, kind, i){
   d.appendChild(b);
   return d;
 }
+function packCardEl(o, i){
+  const d = document.createElement('div'); d.className = 'card pack';
+  if (!o){ d.classList.add('sold'); const s = document.createElement('div'); s.textContent = 'OPENED'; s.style.cssText = 'padding:40px 0;font-weight:bold'; d.appendChild(s); return d; }
+  d.appendChild(mkSpr(o.spr));
+  const n = document.createElement('div'); n.className = 'cn'; n.textContent = o.name; d.appendChild(n);
+  const r = document.createElement('div'); r.className = 'rar Rare'; r.textContent = 'Booster'; d.appendChild(r);
+  const ds = document.createElement('div'); ds.className = 'cd'; ds.textContent = o.desc; d.appendChild(ds);
+  const b = document.createElement('button'); b.className = 'gold'; b.id = 'buy_pack_' + i; b.textContent = '$' + priceOf(o.price);
+  b.addEventListener('click', () => buyPack(i));
+  d.appendChild(b);
+  return d;
+}
+function voucherCardEl(v){
+  const d = document.createElement('div'); d.className = 'card voucher';
+  if (!v){ d.classList.add('sold'); const s = document.createElement('div'); s.textContent = 'SOLD'; s.style.cssText = 'padding:40px 0;font-weight:bold'; d.appendChild(s); return d; }
+  const ic = document.createElement('div'); ic.style.cssText = 'font-size:34px;line-height:52px;height:52px'; ic.textContent = '🎟️'; d.appendChild(ic);
+  const n = document.createElement('div'); n.className = 'cn'; n.textContent = v.name; d.appendChild(n);
+  const r = document.createElement('div'); r.className = 'rar Legendary'; r.textContent = 'Voucher'; d.appendChild(r);
+  const ds = document.createElement('div'); ds.className = 'cd'; ds.textContent = v.desc; d.appendChild(ds);
+  const b = document.createElement('button'); b.className = 'gold'; b.id = 'buy_voucher_0'; b.textContent = '$' + priceOf(v.price);
+  b.addEventListener('click', buyVoucher);
+  d.appendChild(b);
+  return d;
+}
 function showShop(){
   screen = 'shop';
   if (!run.shop) rollShop();
+  if (run.shop.packChoices){ showPackModal(); return; }
   const p = $('shopPanel'); p.innerHTML = '';
   const h = document.createElement('h2'); h.textContent = 'Shop'; h.style.margin = '0'; p.appendChild(h);
+  if (run.shop.halfOff){ const ho = document.createElement('div'); ho.className = 'halfoff'; ho.textContent = 'COUPON TAG: 50% OFF EVERYTHING!'; p.appendChild(ho); }
   const sub = document.createElement('div'); sub.className = 'smalltxt';
   const nb = run.blind === 2 ? 'Day ' + (run.day + 1) + ' · Small Snack' : 'Day ' + run.day + ' · ' + snackName(run.blind + 1);
   sub.textContent = 'Next: ' + nb + '  ·  Money $' + run.money + '  ·  Scales ' + run.scales.length + '/' + scaleSlots() + ' (tap a Scale above to move or sell)';
   p.appendChild(sub);
-  const secs = [['SCALES', run.shop.scales, 'scale'], ['TILE CARDS', run.shop.tiles, 'tile'], ['TAROTS', run.shop.tarots, 'tarot']];
   const scroll = document.createElement('div'); scroll.id = 'shopScroll'; p.appendChild(scroll);
-  for (const [lbl, arr, kind] of secs){
-    const s = document.createElement('div'); s.className = 'shopsec';
-    const l = document.createElement('div'); l.className = 'lbl'; l.textContent = lbl; s.appendChild(l);
-    const g = document.createElement('div'); g.className = 'shopgrid';
-    arr.forEach((o, i) => g.appendChild(shopCard(o, kind, i)));
-    s.appendChild(g); scroll.appendChild(s);
-  }
+  // Top row: 2 Scales + 1 Tile Placement Card (rerolled by Reroll)
+  const s1 = document.createElement('div'); s1.className = 'shopsec';
+  const l1 = document.createElement('div'); l1.className = 'lbl'; l1.textContent = 'SCALES & TILE CARD (REROLLABLE)'; s1.appendChild(l1);
+  const g1 = document.createElement('div'); g1.className = 'shopgrid';
+  (run.shop.scales || []).forEach((o, i) => g1.appendChild(shopCard(o, 'scale', i)));
+  (run.shop.tiles || []).forEach((o, i) => g1.appendChild(shopCard(o, 'tile', i)));
+  s1.appendChild(g1); scroll.appendChild(s1);
+  // Bottom row: 2 Booster Packs + 1 Voucher
+  const s2 = document.createElement('div'); s2.className = 'shopsec';
+  const l2 = document.createElement('div'); l2.className = 'lbl'; l2.textContent = 'BOOSTER PACKS & VOUCHER'; s2.appendChild(l2);
+  const g2 = document.createElement('div'); g2.className = 'shopgrid';
+  (run.shop.packs || []).forEach((o, i) => g2.appendChild(packCardEl(o, i)));
+  g2.appendChild(voucherCardEl(run.shop.voucher));
+  s2.appendChild(g2); scroll.appendChild(s2);
   const row = document.createElement('div'); row.className = 'row';
   const r = document.createElement('button'); r.id = 'rerollBtn'; r.textContent = 'Reroll $' + rerollCost(); r.addEventListener('click', doReroll);
   const n = document.createElement('button'); n.id = 'nextSnackBtn'; n.className = 'primary'; n.textContent = 'Next Snack ▶'; n.addEventListener('click', nextSnackAfterShop);
@@ -2021,7 +2289,7 @@ function showVictory(){
   const d = document.createElement('p'); d.textContent = 'All 8 Days cleared with the ' + breed().name + '!'; p.appendChild(d);
   const row = document.createElement('div'); row.className = 'row';
   const e = document.createElement('button'); e.className = 'gold'; e.id = 'endlessBtn'; e.textContent = 'Endless Mode ▶';
-  e.addEventListener('click', () => { run.endless = true; startSnackIntro(); });
+  e.addEventListener('click', () => { run.endless = true; run.day = Math.max(9, run.day + 1); run.blind = 0; run.skipped = [false,false,false]; pickBossForDay(); rollTags(); screen = 'shop'; rollShop(); saveGame('shop'); showShop(); });
   const t = document.createElement('button'); t.textContent = 'Title'; t.addEventListener('click', () => { clearSave(); showTitle(); });
   row.appendChild(e); row.appendChild(t); p.appendChild(row);
   showOverlay('ovEnd');
@@ -2107,6 +2375,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === ' '){ e.preventDefault(); if (screen === 'snackintro') beginPlay(); else if (screen === 'play') togglePause(); return; }
   if (e.key === 'r' || e.key === 'R'){ if (placing) rotatePlacement(); return; }
   if (e.key === 'Enter' && placing){ confirmPlacement(); return; }
+  if (screen === 'play' && !paused && (e.key === '1' || e.key === '2' || e.key === '3')){ const hi = Number(e.key) - 1; if (run && run.hand && run.hand[hi]) useHandCard(hi); return; }
   if (e.key === 'Escape'){ if (placing) cancelPlacement(); else if ($('ovInspect').classList.contains('on')) closeInspect(); else togglePause(); }
 });
 function movePlacing(dir){ const d = DIRS[dir]; placing.cx = Math.max(0, Math.min(BW-1, placing.cx + d[0])); placing.cy = Math.max(0, Math.min(BH-1, placing.cy + d[1])); }
@@ -2258,8 +2527,8 @@ function rsBoardApples(){ const a = rsOf(2); return a === 1 ? 3 : a === 2 ? 5 : 
 function rsTargetMul(){ const a = rsOf(2); return a === 1 ? 1.5 : a === 2 ? 2 : 1; }
 function rsShopMul(){ return rsMode() === 4 ? 1.25 : 1; }
 function rsBaseInset(){ const b = rsOf(1); return b === 1 ? 4 : b === 2 ? 0 : 2; }
-function scaleSlots(){ if (!run) return 5; let s = breed().slots; const m = rsMode(); if (m === 2) s -= 1; if (m === 3) s -= 1; return Math.max(1, s); }
-function cardSlots(){ if (!run) return 2; return breed().cards + (rsMode() === 3 ? 1 : 0); }
+function scaleSlots(){ if (!run) return 5; let s = breed().slots + (run.extraSlots || 0); const m = rsMode(); if (m === 2) s -= 1; if (m === 3) s -= 1; return Math.max(1, s); }
+function cardSlots(){ if (!run) return 2; return breed().cards + (run.extraCards || 0) + (rsMode() === 3 ? 1 : 0); }
 function snakesPerSnack(){ if (!run) return 3; return rsMode() === 1 ? Math.min(breed().snakes, 2) : breed().snakes; }
 function applyRunSettingsToNewRun(b){
   run.rs = rsPicks();
@@ -2609,7 +2878,7 @@ onEnterCell = function(x, y, wrapped){
   crossCharged(h[0], h[1]);
 };
 const _tickInterval = tickInterval;
-tickInterval = function(){ return Math.max(0.04, _tickInterval() / chargedSpeed()); };
+tickInterval = function(){ return Math.max(0.015, _tickInterval() / chargedSpeed()); };
 const _eatFruit = eatFruit;
 eatFruit = function(f, x, y){ _eatFruit(f, x, y); if (G){ G.gulps = G.gulps || []; G.gulps.push(0); } };
 const _crossTile = crossTile;
@@ -2811,18 +3080,28 @@ function drawSnake(cell){
   const P = pts.map(q => [X(q), Y(q)]);
   const jump = (i) => Math.abs(pts[i][0]-pts[i-1][0]) > 1.5 || Math.abs(pts[i][1]-pts[i-1][1]) > 1.5;
   const ow = Math.max(1.6, cell * 0.085);
+  // Corner-anchored smooth ribbon: when two consecutive interpolated points sit on different axes,
+  // curve through their shared grid cell G.snake[i] so the snake NEVER cuts diagonally across corners!
   for (let pass = 0; pass < 2; pass++){
     for (let i = n - 1; i >= 1; i--){
       if (jump(i)) continue;
       if (gap(i) || gap(i - 1)) {
-        // cheese: draw small rounded caps only
         if (pass === 0){ ctx.fillStyle = '#18181D'; ctx.beginPath(); ctx.arc(P[i][0], P[i][1], segW(i)/2*0.55 + ow, 0, Math.PI*2); ctx.fill(); }
         else { ctx.fillStyle = col.rainbow ? rainbowAt(i / Math.max(1, n-1)) : col.body; ctx.beginPath(); ctx.arc(P[i][0], P[i][1], segW(i)/2*0.55, 0, Math.PI*2); ctx.fill(); }
         continue;
       }
       ctx.strokeStyle = pass === 0 ? '#18181D' : (col.rainbow ? rainbowAt(i / Math.max(1, n-1)) : col.body);
       ctx.lineWidth = segW(i) + (pass === 0 ? ow * 2 : 0);
-      ctx.beginPath(); ctx.moveTo(P[i][0], P[i][1]); ctx.lineTo(P[i-1][0], P[i-1][1]); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(P[i][0], P[i][1]);
+      const dx = Math.abs(P[i-1][0] - P[i][0]), dy = Math.abs(P[i-1][1] - P[i][1]);
+      if (dx > 0.5 && dy > 0.5){
+        const corner = G.snake[i];
+        ctx.quadraticCurveTo(X(corner), Y(corner), P[i-1][0], P[i-1][1]);
+      } else {
+        ctx.lineTo(P[i-1][0], P[i-1][1]);
+      }
+      ctx.stroke();
     }
     ctx.fillStyle = pass === 0 ? '#18181D' : (col.rainbow ? rainbowAt(1) : col.belly);
     ctx.beginPath(); ctx.arc(P[n-1][0], P[n-1][1], segW(n-1)/2 + (pass === 0 ? ow : 0), 0, Math.PI*2); ctx.fill();
@@ -2831,9 +3110,16 @@ function drawSnake(cell){
   if (!col.rainbow){ ctx.fillStyle = col.belly; for (let i = 2; i < n - 1; i += 2){ if (gap(i)) continue; ctx.beginPath(); ctx.arc(P[i][0], P[i][1], segW(i) * 0.16, 0, Math.PI*2); ctx.fill(); } }
   // head
   const hx = P[0][0], hy = P[0][1];
-  const ang = Math.atan2(G.dir[1], G.dir[0]);
+  const tgtAng = Math.atan2(G.dir[1], G.dir[0]);
+  if (G.headAng == null) G.headAng = tgtAng;
+  let da = tgtAng - G.headAng;
+  while (da > Math.PI) da -= Math.PI * 2;
+  while (da < -Math.PI) da += Math.PI * 2;
+  G.headAng += da * 0.38;
+  const ang = G.headAng;
   const g0 = 1 + 0.25 * gulpAt(0);
-  ctx.save(); ctx.translate(hx, hy); ctx.rotate(ang);
+  const sq = (G.turnSquash != null && G.turnSquash < 0.24) ? Math.sin((G.turnSquash / 0.24) * Math.PI) * 0.12 : 0;
+  ctx.save(); ctx.translate(hx, hy); ctx.rotate(ang); ctx.scale(1 + sq, 1 - sq * 0.7);
   // tongue flicks
   const tt = (performance.now() / 1000) % 1.6;
   if (tt < 0.28){
