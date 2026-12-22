@@ -2534,10 +2534,29 @@ const _crossTile = crossTile;
 crossTile = function(x, y, t){
   _crossTile(x, y, t);
   // synergy tracking for unlockable settings
-  if (t === T.Spring && G.tailwindSteps > 0) rsNoteSynergy('TAILWIND');
-  if (t === T.Spring && G.zap > 0) rsNoteSynergy('LAUNCH');
-  if (t === T.Lava && adjacent(x, y, T.Ember)) rsNoteSynergy('WILDFIRE');
-  if (t === T.Bloom && adjacent(x, y, T.Honey)) rsNoteSynergy('BOGNECTAR');
+  if (t === T.Spring && G.tailwindSteps > 0) rsNoteSynergy('LAUNCH');   // Conveyor -> Spring
+  if (t === T.Mud && G.molten > 0) rsNoteSynergy('STEAM');             // Molten onto Mud
+};
+const _eatFruitSyn = eatFruit;
+eatFruit = function(f, x, y){
+  // synergy tracking for unlockable settings (Unity GameManager eat rules)
+  const t = (G && !nulled()) ? tileAt(x, y) : T.None;
+  const molten = G ? G.molten > 0 : false;
+  const tail = G ? G.tailwindSteps > 0 : false;
+  const wasCharged = !!(f && f.charged);
+  let mirrorCopied = 0;
+  if (t === T.Mirror) for (const [a,b] of neighbors4(x,y)){ const nt = inb(a,b) ? tileAt(a,b) : 0; if (nt && nt !== T.Mirror && nt !== T.Stone) mirrorCopied++; }
+  _eatFruitSyn(f, x, y);
+  if (!G) return;
+  if (molten && (t === T.Ember || (t === T.Lava && adjacent(x, y, T.Ember)))) rsNoteSynergy('WILDFIRE');
+  if (tail && f.kind !== 'peach') rsNoteSynergy('TAILWIND');
+  if (t === T.Honey && adjacent(x, y, T.Bloom)) rsNoteSynergy('POLLINATE');
+  if (t === T.Honey && adjacent(x, y, T.Mud)) rsNoteSynergy('BOGNECTAR');
+  if (t === T.Mud && (adjacent(x, y, T.Bloom) || adjacent(x, y, T.Mossy))) rsNoteSynergy('FERTILE');
+  if (t === T.Mud && adjacent(x, y, T.Honey)) rsNoteSynergy('BOGNECTAR');
+  if (t === T.Glass && molten) rsNoteSynergy('TEMPERED');
+  if (wasCharged) rsNoteSynergy('CHARGED');
+  if (t === T.Mirror) rsNoteSynergy('MIRROR');
 };
 const _spreadInfection = spreadInfection;
 spreadInfection = function(x, y){ const before = countTiles(T.Infection); _spreadInfection(x, y); if (countTiles(T.Infection) > before){ rsRunInfect++; if (rsRunInfect >= 10) rsUnlock(4, 2); } };
